@@ -19,7 +19,22 @@ const PLUGIN_ROOT = dirname(__dirname);
 const PID_FILE = join(PLUGIN_ROOT, '.daemon.pid');
 
 export function resolveDshHome() {
-  return process.env.DSH_HOME || join(homedir(), '.dsh');
+  return process.env.DSH_HOME || join(homedir(), '.agy-dsh-pet');
+}
+
+export function resolveElectronPath() {
+  if (process.env.DSH_PET_ELECTRON_PATH && existsSync(process.env.DSH_PET_ELECTRON_PATH)) {
+    return process.env.DSH_PET_ELECTRON_PATH;
+  }
+  const exe = process.platform === 'win32' ? 'electron.exe' : 'electron';
+  const candidates = [
+    join(homedir(), '.dsh', 'electron', exe),
+    join(homedir(), '.agy-dsh-pet', 'electron', exe),
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return '';
 }
 
 export function resolveDshPetIndex(dshHome) {
@@ -27,7 +42,8 @@ export function resolveDshPetIndex(dshHome) {
     process.env.DSH_PET_INDEX,
     join(PLUGIN_ROOT, 'node_modules', 'dsh-pet', 'lib', 'index.js'),
     join(dshHome, 'profiles', 'desktop', 'node_modules', 'dsh-pet', 'lib', 'index.js'),
-    join(dshHome, 'profiles', 'web', 'node_modules', 'dsh-pet', 'lib', 'index.js'),
+    join(homedir(), '.dsh', 'profiles', 'desktop', 'node_modules', 'dsh-pet', 'lib', 'index.js'),
+    join(homedir(), '.dsh', 'profiles', 'web', 'node_modules', 'dsh-pet', 'lib', 'index.js'),
   ].filter(Boolean);
   for (const p of candidates) {
     if (existsSync(p)) return p;
@@ -118,9 +134,15 @@ function ensureSettingsMenuLabel(dshPetRoot) {
       const src = readFileSync(mainJs, 'utf8');
       const oldLine = "const OPEN_TARGET = process.env.DSH_PET_OPEN_TARGET === 'desktop' ? 'desktop' : 'site';";
       const newLine = "const OPEN_TARGET = process.env.DSH_PET_OPEN_TARGET === 'desktop' ? 'desktop' : (process.env.DSH_PET_SITE_URL || '').includes('/standalone-ai/') ? 'settings' : 'site';";
-      if (src.includes(oldLine)) {
-        writeFileSync(mainJs, src.replace(oldLine, newLine), 'utf8');
-      }
+      let next = src;
+      if (next.includes(oldLine)) next = next.replace(oldLine, newLine);
+      const oldTray = "const file = path.join(__dirname, '..', '..', 'assets', 'logo.png');";
+      const newTray = "const file = process.env.DSH_PET_TRAY_ICON || path.join(__dirname, '..', '..', 'assets', 'logo.png');";
+      if (next.includes(oldTray)) next = next.replace(oldTray, newTray);
+      const oldTip = "tray.setToolTip('dsh-pet 桌面宠物');";
+      const newTip = "tray.setToolTip(process.env.DSH_PET_TRAY_TOOLTIP || 'dsh-pet 桌面宠物');";
+      if (next.includes(oldTip)) next = next.replace(oldTip, newTip);
+      if (next !== src) writeFileSync(mainJs, next, 'utf8');
     }
     const constantsJs = join(dshPetRoot, 'runtime', 'electron-helper', 'constants.js');
     if (existsSync(constantsJs)) {
@@ -172,6 +194,10 @@ async function listenWithScan(server, startPort = 3080, limit = 25) {
 async function main() {
   const DSH_HOME = resolveDshHome();
   process.env.DSH_HOME = DSH_HOME;
+  const electronPath = resolveElectronPath();
+  if (electronPath) process.env.DSH_PET_ELECTRON_PATH = electronPath;
+  process.env.DSH_PET_TRAY_ICON = join(PLUGIN_ROOT, 'assets', 'logo.png');
+  process.env.DSH_PET_TRAY_TOOLTIP = 'DSH Pet · 蓝毛小女仆';
 
   const runtimeDir = join(DSH_HOME, 'dsh-pet');
   const runtimeFile = join(runtimeDir, 'standalone-runtime.json');

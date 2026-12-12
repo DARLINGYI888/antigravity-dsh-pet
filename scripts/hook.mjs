@@ -11,7 +11,7 @@ const PID_FILE = join(PLUGIN_ROOT, '.daemon.pid');
 const SPAWN_LOCK = join(PLUGIN_ROOT, '.spawn.lock');
 const LS_ENV_FILE = join(PLUGIN_ROOT, '.ls-env.json');
 
-const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh');
+const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.agy-dsh-pet');
 const RUNTIME_FILE = join(DSH_HOME, 'dsh-pet', 'standalone-runtime.json');
 const PET_ID = process.env.DSH_PET_ID || 'main';
 
