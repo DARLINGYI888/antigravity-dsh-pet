@@ -1,12 +1,12 @@
 {
   "name": "dsh-pet",
-  "displayName": "DSH Pet (蓝毛小女仆)",
-  "version": "1.1.0",
-  "description": "Port of DeepSeek Harness's dsh-pet (蓝毛小女仆) as a native Google Antigravity plugin: 97+ transparent animations, live Antigravity remaining quota (6-tier wallet animations), and native WorkStatusStore hook integration.",
+  "displayName": "Agy Pet · 蓝毛小女仆",
+  "version": "1.2.0",
+  "description": "反重力桌宠插件（移植自 dsh-pet）：97+ 透明动画、物理拖拽甩抛、Antigravity 实时剩余额度与工作状态联动，内置完整桌宠与 AI 设置页。",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "让桌宠展示当前 Antigravity 剩余额度",
-    "让桌宠跳一支优雅女仆舞并打个招呼",
-    "检查或重启 dsh-pet 桌宠"
+    "打开桌宠设置页面",
+    "让桌宠跳一支优雅女仆舞并打个招呼"
   ]
 }

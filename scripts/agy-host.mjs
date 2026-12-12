@@ -7,12 +7,12 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fetchAntigravityQuota } from './quota.mjs';
+import { createLocalAiService } from './ai-service.mjs';
 import {
-  createLocalAiService,
   SETTINGS_PAGE_CSS,
   SETTINGS_PAGE_HTML,
   SETTINGS_PAGE_JS,
-} from './ai-service.mjs';
+} from './settings-page.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = dirname(__dirname);
@@ -105,6 +105,35 @@ function matchesRoute(route, pathname) {
   return pathname === route.path || pathname.startsWith(`${route.path}/`);
 }
 
+/**
+ * Idempotently teach dsh-pet's Electron desktop helper to label the first
+ * context-menu item as「桌宠设置」when launched by Antigravity host
+ * (DSH_PET_SITE_URL contains /standalone-ai/), while leaving DSH Desktop
+ * ('打开软件') and dsh web ('打开网站') completely untouched.
+ */
+function ensureSettingsMenuLabel(dshPetRoot) {
+  try {
+    const mainJs = join(dshPetRoot, 'runtime', 'electron-helper', 'main.js');
+    if (existsSync(mainJs)) {
+      const src = readFileSync(mainJs, 'utf8');
+      const oldLine = "const OPEN_TARGET = process.env.DSH_PET_OPEN_TARGET === 'desktop' ? 'desktop' : 'site';";
+      const newLine = "const OPEN_TARGET = process.env.DSH_PET_OPEN_TARGET === 'desktop' ? 'desktop' : (process.env.DSH_PET_SITE_URL || '').includes('/standalone-ai/') ? 'settings' : 'site';";
+      if (src.includes(oldLine)) {
+        writeFileSync(mainJs, src.replace(oldLine, newLine), 'utf8');
+      }
+    }
+    const spriteJs = join(dshPetRoot, 'runtime', 'electron-helper', 'sprite.js');
+    if (existsSync(spriteJs)) {
+      const src = readFileSync(spriteJs, 'utf8');
+      const oldLine = "label: OPEN_TARGET === 'desktop' ? '打开软件' : '打开网站',";
+      const newLine = "label: OPEN_TARGET === 'desktop' ? '打开软件' : OPEN_TARGET === 'settings' ? '桌宠设置' : '打开网站',";
+      if (src.includes(oldLine)) {
+        writeFileSync(spriteJs, src.replace(oldLine, newLine), 'utf8');
+      }
+    }
+  } catch {}
+}
+
 async function listenWithScan(server, startPort = 3080, limit = 25) {
   for (let i = 0; i < limit; i++) {
     const port = startPort + i;
@@ -163,6 +192,7 @@ async function main() {
   }
 
   // Register ESM shims for @deepseek-ai/* peer imports before importing dsh-pet/lib/index.js
+  ensureSettingsMenuLabel(dirname(dirname(indexPath)));
   register(new URL('./shims-loader.mjs', import.meta.url));
   const dshPetMod = await import(pathToFileURL(indexPath).href);
   const apply = dshPetMod.apply || dshPetMod.default?.apply;
@@ -351,6 +381,17 @@ async function main() {
       if (!isAuthorized(req, token)) return sendJson(res, 403, { error: 'unauthorized' });
       sendJson(res, 200, { ok: true });
       setTimeout(() => shutdown('POST /shutdown'), 50);
+      return;
+    }
+
+    if (pathname === '/agy/quota' && method === 'GET') {
+      if (!isAuthorized(req, token)) return sendJson(res, 403, { error: 'unauthorized' });
+      try {
+        const quota = await fetchAntigravityQuota();
+        sendJson(res, 200, quota);
+      } catch (err) {
+        sendJson(res, 200, { ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
       return;
     }
 
