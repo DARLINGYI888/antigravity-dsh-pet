@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = dirname(__dirname);
 const HOST_SCRIPT = join(__dirname, 'agy-host.mjs');
+const PID_FILE = join(PLUGIN_ROOT, '.daemon.pid');
+const SPAWN_LOCK = join(PLUGIN_ROOT, '.spawn.lock');
 const LS_ENV_FILE = join(PLUGIN_ROOT, '.ls-env.json');
 
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh');
@@ -54,6 +56,18 @@ function readRuntime() {
 function ensureHost() {
   const rt = readRuntime();
   if (rt) return rt;
+  // Prevent parallel hooks (e.g., SessionStart + PreInvocation) from racing to spawn 2 hosts
+  try {
+    if (existsSync(PID_FILE)) {
+      const pid = Number(readFileSync(PID_FILE, 'utf8').trim());
+      if (isPidAlive(pid)) return null;
+    }
+    if (existsSync(SPAWN_LOCK)) {
+      const ts = Number(readFileSync(SPAWN_LOCK, 'utf8').trim());
+      if (Number.isFinite(ts) && Date.now() - ts < 8000) return null;
+    }
+    writeFileSync(SPAWN_LOCK, String(Date.now()), 'utf8');
+  } catch {}
   const child = spawn(process.execPath, [HOST_SCRIPT], {
     env: { ...process.env, DSH_HOME },
     detached: true,

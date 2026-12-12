@@ -11,7 +11,7 @@ export const SETTINGS_PAGE_HTML = `<!doctype html>
   <main>
     <header class="hero">
       <div>
-        <p class="eyebrow">Agy Pet · 蓝毛小女仆 · 本机控制中心</p>
+        <p class="eyebrow">Agy Pet · 本机桌宠控制中心</p>
         <h1>桌宠设置</h1>
         <p class="intro">集中管理多开桌宠实例、物理拖拽手感、外观字体、表情包开关与本机 AI 对话模型。所有配置仅保存在本机。</p>
       </div>

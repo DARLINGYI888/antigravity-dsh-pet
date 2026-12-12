@@ -122,6 +122,15 @@ function ensureSettingsMenuLabel(dshPetRoot) {
         writeFileSync(mainJs, src.replace(oldLine, newLine), 'utf8');
       }
     }
+    const constantsJs = join(dshPetRoot, 'runtime', 'electron-helper', 'constants.js');
+    if (existsSync(constantsJs)) {
+      const src = readFileSync(constantsJs, 'utf8');
+      const oldLine = "const OPEN_TARGET = params.get('openTarget') === 'desktop' ? 'desktop' : 'site';";
+      const newLine = "const OPEN_TARGET = params.get('openTarget') === 'desktop' ? 'desktop' : params.get('openTarget') === 'settings' ? 'settings' : 'site';";
+      if (src.includes(oldLine)) {
+        writeFileSync(constantsJs, src.replace(oldLine, newLine), 'utf8');
+      }
+    }
     const spriteJs = join(dshPetRoot, 'runtime', 'electron-helper', 'sprite.js');
     if (existsSync(spriteJs)) {
       const src = readFileSync(spriteJs, 'utf8');
@@ -167,11 +176,15 @@ async function main() {
   const runtimeDir = join(DSH_HOME, 'dsh-pet');
   const runtimeFile = join(runtimeDir, 'standalone-runtime.json');
 
-  // Guard against duplicate host processes
+  // Guard against duplicate host processes (check both PID lock and active runtime manifest)
   try {
     if (existsSync(PID_FILE)) {
       const oldPid = Number(readFileSync(PID_FILE, 'utf8').trim());
       if (oldPid !== process.pid && isPidAlive(oldPid)) process.exit(0);
+    }
+    if (existsSync(runtimeFile)) {
+      const rt = JSON.parse(readFileSync(runtimeFile, 'utf8'));
+      if (rt && Number(rt.pid) !== process.pid && isPidAlive(Number(rt.pid))) process.exit(0);
     }
     writeFileSync(PID_FILE, String(process.pid), 'utf8');
   } catch {}
