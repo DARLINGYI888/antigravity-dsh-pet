@@ -141,7 +141,13 @@ async function main() {
   }
   if (cmd === 'status') {
     const rt = readRuntime();
-    console.log(JSON.stringify(rt ? { running: true, name: rt.name, pid: rt.pid, port: rt.port } : { running: false }, null, 2));
+    console.log(JSON.stringify(rt ? { running: true, name: rt.name, pid: rt.pid, port: rt.port, settingsUrl: rt.settingsUrl } : { running: false }, null, 2));
+    return;
+  }
+  if (cmd === 'settings') {
+    const rt = readRuntime();
+    if (!rt || !rt.settingsUrl) { console.log(JSON.stringify({ ok: false, error: 'not running' })); return; }
+    console.log(rt.settingsUrl);
     return;
   }
   if (cmd === 'balance' || cmd === 'quota') {

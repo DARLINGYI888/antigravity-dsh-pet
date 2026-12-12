@@ -15,6 +15,8 @@
   - `PreInvocation`：发送原生 `turn/start` 事件（触发思考动画与 `workStatusTexts`）。
   - `PostToolUse`：发送原生 `tool/call` + `todo/write` 事件（附带简短工具动作提示，如「正在敲代码」「正在跑命令」「正在查资料」「等待你确认一下~」，享受 `dsh-pet` 内置防抖与多会话聚合）。
   - `Stop`：发送原生 `turn/end`（`completed`）事件，触发雀跃庆祝。
+- **右键「打开网站 / AI 设置」与本机闲聊**：
+  - 复用 `dsh-pet` 的本机 AI 设置页（`/standalone-ai/`），支持配置 DeepSeek / OpenAI 兼容 / Anthropic 接口与一键测试连接，配置仅保存在本机 `~/.dsh/dsh-pet/standalone-ai.json`，开启后桌宠右键的「对话」与「碎碎念」立即可用。
 - **完整保留 `dsh-pet` 桌面体验**：97+ 透明动画、弹簧跟手拖拽、甩抛反弹、Q 弹互动、飞行积分、多开同屏、自定义素材与 pet pack、随 Antigravity 自动退出。
 - **内置 Agent Skill**：在 Antigravity 对话中直接说「查一下桌宠剩余额度」「让桌宠跳个舞」「启动/关闭桌宠」即可控制。
 

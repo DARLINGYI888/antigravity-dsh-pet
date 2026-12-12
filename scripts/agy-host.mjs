@@ -7,6 +7,12 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fetchAntigravityQuota } from './quota.mjs';
+import {
+  createLocalAiService,
+  SETTINGS_PAGE_CSS,
+  SETTINGS_PAGE_HTML,
+  SETTINGS_PAGE_JS,
+} from './ai-service.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = dirname(__dirname);
@@ -61,8 +67,20 @@ function sendJson(res, status, body) {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(payload),
+    'cache-control': 'no-store',
   });
   res.end(payload);
+}
+
+function sendAsset(res, body, contentType) {
+  res.writeHead(200, {
+    'content-type': `${contentType}; charset=utf-8`,
+    'content-length': Buffer.byteLength(body),
+    'content-security-policy':
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    'x-frame-options': 'DENY',
+  });
+  res.end(body);
 }
 
 async function readJsonBody(req) {
@@ -153,6 +171,7 @@ async function main() {
   }
 
   const token = randomBytes(32).toString('base64url');
+  const ai = createLocalAiService(DSH_HOME);
   const routes = [];
   const disposers = [];
   const services = new Map();
@@ -219,28 +238,25 @@ async function main() {
       },
     },
     connection: {
-      authenticatedUrl: (baseUrl) => baseUrl,
+      authenticatedUrl: (baseUrl) => `${String(baseUrl).replace(/\/+$/, '')}/standalone-ai/#token=${token}`,
+    },
+    standaloneAi: {
+      isReady: () => ai.isReady(),
+      canWhisper: () => ai.canWhisper(),
+      whisperIntervalSec: () => ai.getSettings().whisperIntervalSec,
     },
     commands: { register: () => () => {} },
     agentDefaultModel: {
-      currentSelection: () => ({ provider: 'antigravity', model: '' }),
+      currentSelection: () => ({ provider: 'antigravity', model: ai.getModel() }),
     },
     credentials: {
       resolve: async () => undefined,
     },
     llm: {
-      listProviders: () => [],
-      listModels: async () => [],
-      resolveModelInfo: async () => undefined,
-      stream: () => ({
-        [Symbol.asyncIterator]() {
-          return {
-            next: async () => {
-              throw new Error('antigravity-dsh-pet: 未配置独立聊天模型');
-            },
-          };
-        },
-      }),
+      listProviders: () => ai.listProviders(),
+      listModels: (provider) => ai.listModels(provider),
+      resolveModelInfo: (provider, model, signal) => ai.resolveModelInfo(provider, model, signal),
+      stream: (request) => ai.stream(request),
     },
   };
 
@@ -283,6 +299,51 @@ async function main() {
         port: actualPort,
         uptimeSec: Math.round(process.uptime()),
       });
+      return;
+    }
+
+    if (pathname === '/standalone-ai' || pathname === '/standalone-ai/') {
+      if (method !== 'GET' && method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
+      sendAsset(res, SETTINGS_PAGE_HTML, 'text/html');
+      return;
+    }
+    if (pathname === '/standalone-ai/settings.css') {
+      if (method !== 'GET' && method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
+      sendAsset(res, SETTINGS_PAGE_CSS, 'text/css');
+      return;
+    }
+    if (pathname === '/standalone-ai/settings.js') {
+      if (method !== 'GET' && method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
+      sendAsset(res, SETTINGS_PAGE_JS, 'application/javascript');
+      return;
+    }
+    if (pathname === '/standalone-ai/settings') {
+      if (!isAuthorized(req, token)) return sendJson(res, 403, { error: '打开凭据已失效，请从桌宠菜单重新打开设置' });
+      if (method === 'GET') {
+        sendJson(res, 200, ai.getPublicSettings());
+        return;
+      }
+      if (method === 'POST') {
+        try {
+          const body = await readJsonBody(req);
+          const saved = await ai.saveSettings(body);
+          sendJson(res, 200, saved);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : '设置无效' });
+        }
+        return;
+      }
+      return sendJson(res, 405, { error: 'method not allowed' });
+    }
+    if (pathname === '/standalone-ai/test' && method === 'POST') {
+      if (!isAuthorized(req, token)) return sendJson(res, 403, { error: '打开凭据已失效，请从桌宠菜单重新打开设置' });
+      try {
+        const body = await readJsonBody(req);
+        const result = await ai.testConnection(body);
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, message: err instanceof Error ? err.message : '请求无效' });
+      }
       return;
     }
 
@@ -341,6 +402,7 @@ async function main() {
         startedAt: new Date().toISOString(),
         port: actualPort,
         token,
+        settingsUrl: `http://127.0.0.1:${actualPort}/standalone-ai/#token=${token}`,
         pluginRoot: dirname(dirname(indexPath)),
       },
       null,
