@@ -1,0 +1,25 @@
+{
+  "name": "antigravity-dsh-pet",
+  "version": "1.0.0",
+  "description": "Native Google Antigravity plugin porting DeepSeek Harness's dsh-pet desktop pet with live hook integration.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "dsh-pet": "^0.3.8"
+  },
+  "scripts": {
+    "start": "node scripts/hook.mjs start",
+    "stop": "node scripts/hook.mjs stop",
+    "status": "node scripts/hook.mjs status"
+  },
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "dsh-pet",
+    "desktop-pet",
+    "deepseek-harness"
+  ]
+}

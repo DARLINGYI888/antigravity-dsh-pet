@@ -1,0 +1,12 @@
+{
+  "name": "dsh-pet",
+  "displayName": "DSH Pet (蓝毛小女仆)",
+  "version": "1.0.0",
+  "description": "Port of DeepSeek Harness's dsh-pet (蓝毛小女仆) as a native Google Antigravity plugin: 97+ transparent animations, drag/throw physics, right-click menu, standalone AI chat, and live Antigravity hook integration.",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "启动或检查 dsh-pet 桌宠状态",
+    "让桌宠跳一支优雅女仆舞并打个招呼",
+    "打开 dsh-pet 独立设置页面"
+  ]
+}
