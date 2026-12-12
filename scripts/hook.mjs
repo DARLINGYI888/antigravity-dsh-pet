@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = dirname(__dirname);
-const DAEMON_SCRIPT = join(__dirname, 'daemon.mjs');
-const STATE_FILE = join(PLUGIN_ROOT, '.last-hook.json');
+const HOST_SCRIPT = join(__dirname, 'agy-host.mjs');
+const LS_ENV_FILE = join(PLUGIN_ROOT, '.ls-env.json');
 
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh');
 const RUNTIME_FILE = join(DSH_HOME, 'dsh-pet', 'standalone-runtime.json');
@@ -23,6 +23,23 @@ function isPidAlive(pid) {
   }
 }
 
+function saveLsEnvIfPresent() {
+  const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  if (!lsAddress && !csrfToken) return;
+  try {
+    writeFileSync(
+      LS_ENV_FILE,
+      JSON.stringify({
+        lsAddress: lsAddress || 'localhost:5387',
+        csrfToken: csrfToken || '',
+        updatedAt: Date.now(),
+      }),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch {}
+}
+
 function readRuntime() {
   try {
     if (!existsSync(RUNTIME_FILE)) return null;
@@ -34,10 +51,10 @@ function readRuntime() {
   return null;
 }
 
-function ensureDaemon() {
+function ensureHost() {
   const rt = readRuntime();
   if (rt) return rt;
-  const child = spawn(process.execPath, [DAEMON_SCRIPT], {
+  const child = spawn(process.execPath, [HOST_SCRIPT], {
     env: { ...process.env, DSH_HOME },
     detached: true,
     stdio: 'ignore',
@@ -47,7 +64,7 @@ function ensureDaemon() {
   return null;
 }
 
-async function postPet(rt, path, body) {
+async function postHost(rt, path, body = {}) {
   try {
     const res = await fetch(`http://127.0.0.1:${rt.port}${path}`, {
       method: 'POST',
@@ -56,26 +73,12 @@ async function postPet(rt, path, body) {
         'x-dsh-pet-token': rt.token,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(1500),
+      signal: AbortSignal.timeout(3000),
     });
     return await res.json().catch(() => ({ ok: res.ok }));
   } catch {
     return { ok: false };
   }
-}
-
-function shouldThrottle(key, minGapMs = 2500) {
-  const now = Date.now();
-  try {
-    if (existsSync(STATE_FILE)) {
-      const prev = JSON.parse(readFileSync(STATE_FILE, 'utf8'));
-      if (prev.key === key && now - (prev.ts || 0) < minGapMs) return true;
-    }
-  } catch {}
-  try {
-    writeFileSync(STATE_FILE, JSON.stringify({ key, ts: now }), 'utf8');
-  } catch {}
-  return false;
 }
 
 async function readStdinJson() {
@@ -100,29 +103,30 @@ async function readStdinJson() {
   });
 }
 
-function pickToolReaction(toolName) {
+function describeTool(toolName) {
   const n = String(toolName || '').toLowerCase();
   if (n.includes('ask_question')) {
-    return { anim: '工作状态-原地踱步张望', text: '需要你确认一下呢~' };
+    return { dshTool: 'ask_user_question', task: '等待你确认一下~' };
   }
   if (n.includes('edit') || n.includes('write') || n.includes('apply_edits')) {
-    return { anim: '写代码', text: '正在认真敲代码哦~' };
+    return { dshTool: toolName || 'edit', task: '正在敲代码' };
   }
   if (n.includes('command') || n.includes('run_checks') || n.includes('shell')) {
-    return { anim: '工作状态-忙碌点按', text: '正在跑命令呢，稍等~' };
+    return { dshTool: toolName || 'command', task: '正在跑命令' };
   }
-  if (n.includes('read') || n.includes('search') || n.includes('outline') || n.includes('browser')) {
-    return { anim: '工作状态-清点归档', text: '正在查资料整理中~' };
+  if (n.includes('read') || n.includes('search') || n.includes('outline') || n.includes('browser') || n.includes('chrome')) {
+    return { dshTool: toolName || 'read', task: '正在查资料' };
   }
-  return { anim: '工作状态-忙碌点按', text: '正在处理任务呢~' };
+  return { dshTool: toolName || 'tool', task: '正在处理任务' };
 }
 
 async function main() {
+  saveLsEnvIfPresent();
   const [cmd, ...rest] = process.argv.slice(2);
 
   if (cmd === 'start') {
-    const rt = ensureDaemon();
-    console.log(rt ? `already running on port ${rt.port} (pid ${rt.pid})` : 'starting dsh-pet daemon...');
+    const rt = ensureHost();
+    console.log(rt ? `already running on port ${rt.port} (pid ${rt.pid})` : 'starting antigravity dsh-pet host...');
     return;
   }
   if (cmd === 'stop') {
@@ -131,20 +135,27 @@ async function main() {
       console.log('dsh-pet is not running');
       return;
     }
-    await postPet(rt, '/shutdown', {});
+    await postHost(rt, '/shutdown', {});
     console.log('stopped dsh-pet');
     return;
   }
   if (cmd === 'status') {
     const rt = readRuntime();
-    console.log(JSON.stringify(rt ? { running: true, pid: rt.pid, port: rt.port, settingsUrl: rt.settingsUrl } : { running: false }, null, 2));
+    console.log(JSON.stringify(rt ? { running: true, name: rt.name, pid: rt.pid, port: rt.port } : { running: false }, null, 2));
+    return;
+  }
+  if (cmd === 'balance' || cmd === 'quota') {
+    const rt = readRuntime();
+    if (!rt) { console.log(JSON.stringify({ ok: false, error: 'not running' })); return; }
+    const out = await postHost(rt, '/dsh-pet-7340/balance', {});
+    console.log(JSON.stringify(out));
     return;
   }
   if (cmd === 'anim') {
     const name = rest.join(' ').trim();
     const rt = readRuntime();
     if (!rt) { console.log(JSON.stringify({ ok: false, error: 'not running' })); return; }
-    const out = await postPet(rt, `/dsh-pet-7340/anim?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { name });
+    const out = await postHost(rt, `/dsh-pet-7340/anim?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { name });
     console.log(JSON.stringify(out));
     return;
   }
@@ -152,43 +163,45 @@ async function main() {
     const text = rest.join(' ').trim();
     const rt = readRuntime();
     if (!rt) { console.log(JSON.stringify({ ok: false, error: 'not running' })); return; }
-    const out = await postPet(rt, `/dsh-pet-7340/broadcast?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { text, duration: 6000, anim: false });
+    const out = await postHost(rt, `/dsh-pet-7340/broadcast?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { text, duration: 6000, anim: false });
     console.log(JSON.stringify(out));
     return;
   }
 
-  // Antigravity Hook events (read-only, never block)
+  // Antigravity Hook events -> native dsh-pet session/event (read-only, never block)
   try {
+    const sessionId = process.env.ANTIGRAVITY_CONVERSATION_ID || 'antigravity-main';
     if (cmd === 'SessionStart') {
-      ensureDaemon();
+      ensureHost();
     } else if (cmd === 'PreInvocation') {
-      const rt = ensureDaemon();
-      if (rt && !shouldThrottle('thinking', 4000)) {
-        await Promise.all([
-          postPet(rt, `/dsh-pet-7340/anim?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { name: '工作状态-思考冒泡' }),
-          postPet(rt, `/dsh-pet-7340/broadcast?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { text: '正在认真想下一步呢~', duration: 4000, anim: false }),
-        ]);
+      const rt = ensureHost();
+      if (rt) {
+        await postHost(rt, '/agy/event', {
+          sessionId,
+          event: { type: 'turn/start' },
+        });
       }
     } else if (cmd === 'PostToolUse') {
       const rt = readRuntime();
       if (rt) {
         const payload = await readStdinJson();
         const toolName = payload?.tool_name || payload?.toolName || payload?.name || '';
-        const reaction = pickToolReaction(toolName);
-        if (!shouldThrottle(`tool:${reaction.anim}`, 3000)) {
-          await Promise.all([
-            postPet(rt, `/dsh-pet-7340/anim?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { name: reaction.anim }),
-            postPet(rt, `/dsh-pet-7340/broadcast?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { text: reaction.text, duration: 3500, anim: false }),
-          ]);
-        }
+        const { dshTool, task } = describeTool(toolName);
+        await postHost(rt, '/agy/event', {
+          sessionId,
+          events: [
+            { type: 'tool/call', data: { name: dshTool } },
+            { type: 'todo/write', data: { todos: [{ status: 'in_progress', content: task }] } },
+          ],
+        });
       }
     } else if (cmd === 'Stop') {
       const rt = readRuntime();
-      if (rt && !shouldThrottle('done', 2000)) {
-        await Promise.all([
-          postPet(rt, `/dsh-pet-7340/anim?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { name: '工作状态-雀跃庆祝' }),
-          postPet(rt, `/dsh-pet-7340/broadcast?pet=${encodeURIComponent(PET_ID)}&surface=desktop`, { text: '这一轮搞定啦，真棒！', duration: 4500, anim: false }),
-        ]);
+      if (rt) {
+        await postHost(rt, '/agy/event', {
+          sessionId,
+          event: { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+        });
       }
     }
   } catch {}

@@ -1,0 +1,390 @@
+import { register } from 'node:module';
+import { createServer } from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fetchAntigravityQuota } from './quota.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = dirname(__dirname);
+const PID_FILE = join(PLUGIN_ROOT, '.daemon.pid');
+
+export function resolveDshHome() {
+  return process.env.DSH_HOME || join(homedir(), '.dsh');
+}
+
+export function resolveDshPetIndex(dshHome) {
+  const candidates = [
+    process.env.DSH_PET_INDEX,
+    join(PLUGIN_ROOT, 'node_modules', 'dsh-pet', 'lib', 'index.js'),
+    join(dshHome, 'profiles', 'desktop', 'node_modules', 'dsh-pet', 'lib', 'index.js'),
+    join(dshHome, 'profiles', 'web', 'node_modules', 'dsh-pet', 'lib', 'index.js'),
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isAntigravityRunning() {
+  try {
+    if (process.platform === 'win32') {
+      const out = execFileSync(
+        'tasklist',
+        ['/FI', 'IMAGENAME eq Antigravity.exe', '/NH'],
+        { encoding: 'utf8', windowsHide: true, timeout: 3000 }
+      );
+      return out.toLowerCase().includes('antigravity.exe');
+    }
+    execFileSync('pgrep', ['-f', 'Antigravity'], { stdio: 'ignore', timeout: 3000 });
+    return true;
+  } catch {
+    return process.platform === 'win32';
+  }
+}
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  return raw ? JSON.parse(raw) : {};
+}
+
+function isAuthorized(req, token) {
+  const supplied = req.headers['x-dsh-pet-token'];
+  if (typeof supplied !== 'string' || supplied.length !== token.length) return false;
+  try {
+    return timingSafeEqual(Buffer.from(supplied), Buffer.from(token));
+  } catch {
+    return false;
+  }
+}
+
+function matchesRoute(route, pathname) {
+  if (route.kind === 'exact') return pathname === route.path;
+  return pathname === route.path || pathname.startsWith(`${route.path}/`);
+}
+
+async function listenWithScan(server, startPort = 3080, limit = 25) {
+  for (let i = 0; i < limit; i++) {
+    const port = startPort + i;
+    try {
+      await new Promise((resolve, reject) => {
+        const onErr = (err) => {
+          server.off('listening', onListen);
+          reject(err);
+        };
+        const onListen = () => {
+          server.off('error', onErr);
+          resolve();
+        };
+        server.once('error', onErr);
+        server.once('listening', onListen);
+        server.listen(port, '127.0.0.1');
+      });
+      return port;
+    } catch (err) {
+      if (err && err.code === 'EADDRINUSE') continue;
+      throw err;
+    }
+  }
+  throw new Error('No free port available for antigravity-dsh-pet host');
+}
+
+async function main() {
+  const DSH_HOME = resolveDshHome();
+  process.env.DSH_HOME = DSH_HOME;
+
+  const runtimeDir = join(DSH_HOME, 'dsh-pet');
+  const runtimeFile = join(runtimeDir, 'standalone-runtime.json');
+
+  // Guard against duplicate host processes
+  try {
+    if (existsSync(PID_FILE)) {
+      const oldPid = Number(readFileSync(PID_FILE, 'utf8').trim());
+      if (oldPid !== process.pid && isPidAlive(oldPid)) process.exit(0);
+    }
+    writeFileSync(PID_FILE, String(process.pid), 'utf8');
+  } catch {}
+
+  const cleanupPid = () => {
+    try {
+      if (existsSync(PID_FILE) && Number(readFileSync(PID_FILE, 'utf8').trim()) === process.pid) {
+        unlinkSync(PID_FILE);
+      }
+    } catch {}
+  };
+
+  const indexPath = resolveDshPetIndex(DSH_HOME);
+  if (!indexPath) {
+    console.error('[antigravity-dsh-pet] Could not locate dsh-pet/lib/index.js. Run `npm install` or set DSH_HOME.');
+    cleanupPid();
+    process.exit(1);
+  }
+
+  // Register ESM shims for @deepseek-ai/* peer imports before importing dsh-pet/lib/index.js
+  register(new URL('./shims-loader.mjs', import.meta.url));
+  const dshPetMod = await import(pathToFileURL(indexPath).href);
+  const apply = dshPetMod.apply || dshPetMod.default?.apply;
+  if (typeof apply !== 'function') {
+    throw new Error('dsh-pet/lib/index.js does not export apply()');
+  }
+
+  const token = randomBytes(32).toString('base64url');
+  const routes = [];
+  const disposers = [];
+  const services = new Map();
+  const listeners = new Map();
+  let actualPort = 3080;
+
+  const emitEvent = (eventName, ...args) => {
+    const set = listeners.get(eventName);
+    if (!set) return;
+    for (const fn of [...set]) {
+      try {
+        fn(...args);
+      } catch {}
+    }
+  };
+
+  const logger = {
+    info: (msg) => console.log(`[agy-dsh-pet] INFO  ${msg}`),
+    warn: (msg) => console.warn(`[agy-dsh-pet] WARN  ${msg}`),
+    error: (msg) => console.error(`[agy-dsh-pet] ERROR ${msg}`),
+    debug: () => {},
+  };
+
+  const ctx = {
+    logger,
+    effect(fn) {
+      try {
+        const dispose = fn();
+        if (typeof dispose === 'function') disposers.push(dispose);
+        return dispose;
+      } catch (err) {
+        logger.error(`effect failed: ${err instanceof Error ? err.message : String(err)}`);
+        return undefined;
+      }
+    },
+    provide(name, value) {
+      services.set(name, value);
+      return () => {
+        if (services.get(name) === value) services.delete(name);
+      };
+    },
+    get(name) {
+      return services.get(name);
+    },
+    on(eventName, fn) {
+      let set = listeners.get(eventName);
+      if (!set) {
+        set = new Set();
+        listeners.set(eventName, set);
+      }
+      set.add(fn);
+      return () => set.delete(fn);
+    },
+    webServer: {
+      get port() {
+        return actualPort;
+      },
+      register(spec) {
+        routes.push({ kind: spec.kind, path: spec.path, handler: spec.handler });
+        return () => {
+          const idx = routes.findIndex((r) => r.handler === spec.handler);
+          if (idx >= 0) routes.splice(idx, 1);
+        };
+      },
+    },
+    connection: {
+      authenticatedUrl: (baseUrl) => baseUrl,
+    },
+    commands: { register: () => () => {} },
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'antigravity', model: '' }),
+    },
+    credentials: {
+      resolve: async () => undefined,
+    },
+    llm: {
+      listProviders: () => [],
+      listModels: async () => [],
+      resolveModelInfo: async () => undefined,
+      stream: () => ({
+        [Symbol.asyncIterator]() {
+          return {
+            next: async () => {
+              throw new Error('antigravity-dsh-pet: 未配置独立聊天模型');
+            },
+          };
+        },
+      }),
+    },
+  };
+
+  let shuttingDown = false;
+  const shutdown = async (reason) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info(`shutting down (${reason})...`);
+    for (const dispose of disposers.splice(0).reverse()) {
+      try { await dispose(); } catch {}
+    }
+    try {
+      await new Promise((resolve) => server.close(() => resolve()));
+    } catch {}
+    try {
+      if (existsSync(runtimeFile)) {
+        const cur = JSON.parse(readFileSync(runtimeFile, 'utf8'));
+        if (cur.pid === process.pid && cur.token === token) unlinkSync(runtimeFile);
+      }
+    } catch {}
+    cleanupPid();
+    process.exit(0);
+  };
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url || '/', `http://127.0.0.1:${actualPort}`);
+    const pathname = url.pathname;
+    const method = req.method || 'GET';
+
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (pathname === '/' || pathname === '/health') {
+      sendJson(res, 200, {
+        name: 'antigravity-dsh-pet-host',
+        pid: process.pid,
+        port: actualPort,
+        uptimeSec: Math.round(process.uptime()),
+      });
+      return;
+    }
+
+    if (pathname === '/shutdown' && method === 'POST') {
+      if (!isAuthorized(req, token)) return sendJson(res, 403, { error: 'unauthorized' });
+      sendJson(res, 200, { ok: true });
+      setTimeout(() => shutdown('POST /shutdown'), 50);
+      return;
+    }
+
+    if (pathname === '/agy/event' && method === 'POST') {
+      if (!isAuthorized(req, token)) return sendJson(res, 403, { error: 'unauthorized' });
+      try {
+        const body = await readJsonBody(req);
+        const session = { id: String(body.sessionId || 'antigravity-main') };
+        if (Array.isArray(body.events)) {
+          for (const ev of body.events) emitEvent('session/event', session, ev);
+        } else if (body.event) {
+          emitEvent('session/event', session, body.event);
+        }
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+
+    // Require auth token for non-GET plugin mutations (except desktop helper bridge which doesn't hit HTTP)
+    if (method !== 'GET' && method !== 'HEAD' && !isAuthorized(req, token)) {
+      return sendJson(res, 403, { error: 'unauthorized' });
+    }
+
+    const matched = routes.find((r) => matchesRoute(r, pathname));
+    if (matched) {
+      try {
+        await matched.handler(req, res);
+      } catch (err) {
+        logger.error(`route error: ${err instanceof Error ? err.message : String(err)}`);
+        if (!res.headersSent) sendJson(res, 500, { error: 'internal error' });
+      }
+      return;
+    }
+
+    sendJson(res, 404, { error: 'not found' });
+  });
+
+  actualPort = await listenWithScan(server, 3080, 25);
+
+  mkdirSync(runtimeDir, { recursive: true });
+  writeFileSync(
+    runtimeFile,
+    JSON.stringify(
+      {
+        name: 'antigravity-dsh-pet-host',
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        port: actualPort,
+        token,
+        pluginRoot: dirname(dirname(indexPath)),
+      },
+      null,
+      2
+    ),
+    { encoding: 'utf8', mode: 0o600 }
+  );
+
+  // Mount dsh-pet host plugin on our Antigravity-native ctx
+  apply(ctx);
+
+  // Register Antigravity quota provider natively into dsh-pet's balance registry
+  const petApi = ctx.get('petApi7340');
+  if (petApi?.balance?.register) {
+    const unregister = petApi.balance.register({
+      id: 'antigravity',
+      fetch: fetchAntigravityQuota,
+    });
+    disposers.push(unregister);
+    logger.info('registered native Antigravity quota provider');
+  }
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+  // Auto-exit if Antigravity stays closed for 2 consecutive checks (~30s)
+  let missCount = 0;
+  const watchTimer = setInterval(() => {
+    if (isAntigravityRunning()) {
+      missCount = 0;
+    } else {
+      missCount += 1;
+      if (missCount >= 2) {
+        clearInterval(watchTimer);
+        shutdown('Antigravity exited');
+      }
+    }
+  }, 15000);
+  watchTimer.unref();
+
+  logger.info(`Antigravity dsh-pet host listening on http://127.0.0.1:${actualPort}`);
+}
+
+main().catch((err) => {
+  console.error('[agy-dsh-pet] fatal:', err);
+  process.exit(1);
+});
