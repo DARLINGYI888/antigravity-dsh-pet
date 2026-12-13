@@ -11,7 +11,8 @@
 *A native Google Antigravity plugin porting DeepSeek Harness's `dsh-pet` (Blue-Haired Maid) with live Antigravity remaining quota (6-tier wallet animations), read-only `WorkStatusStore` hooks, 106 transparent animations, and an all-in-one Settings Center.*
 
 <p>
-  <a href="https://github.com/DARLINGYI888/antigravity-dsh-pet/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-156594?style=flat-square" alt="License: MIT" /></a>
+  <a href="https://github.com/DARLINGYI888/antigravity-dsh-pet/blob/main/LICENSE"><img src="https://img.shields.io/badge/Code-MIT-156594?style=flat-square" alt="Code License: MIT" /></a>
+  <a href="https://github.com/DARLINGYI888/antigravity-dsh-pet/blob/main/LICENSE"><img src="https://img.shields.io/badge/Assets-Non--Commercial-f97316?style=flat-square" alt="Assets: Non-Commercial" /></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22.12.0-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >= 22.12.0" />
   <img src="https://img.shields.io/badge/Antigravity-Native%20Plugin-2563eb?style=flat-square" alt="Antigravity Native Plugin" />
   <img src="https://img.shields.io/badge/Animations-106%20WebM%20Alpha-0ea5e9?style=flat-square" alt="106 Animations" />
@@ -201,9 +202,9 @@ node scripts/hook.mjs stop                                  # 优雅关闭宿主
 
 | 路径 / 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `DSH_HOME` | 独立配置、运行时清单与本地 AI 设置目录 | `~/.agy-dsh-pet` |
-| `DSH_PET_INDEX` | 手动指定 `dsh-pet/lib/index.js` 路径 | 自动探测 `node_modules` / `DSH_HOME` / `~/.dsh` |
-| `DSH_PET_ELECTRON_PATH` | 手动指定 Electron 可执行文件路径 | 自动探测 `~/.dsh/electron` / `~/.agy-dsh-pet/electron` |
+| `DSH_HOME` | 独立配置、运行时、Electron Profile 与本地 AI 目录 | `~/.agy-dsh-pet` |
+| `DSH_PET_INDEX` | 手动指定 `dsh-pet/lib/index.js` 路径 | 优先 `~/.agy-dsh-pet/runtime/dsh-pet`，缺省自动克隆隔离副本 |
+| `DSH_PET_ELECTRON_PATH` | 手动指定 Electron 可执行文件路径 | 优先 `~/.agy-dsh-pet/electron`，缺省回落 `~/.dsh/electron` |
 | `DSH_PET_ID` | 点播动画/气泡的目标宠物 ID | `main` |
 | 监听端口 | 仅监听 `127.0.0.1` 回环地址，自动顺延避让 | `3080`（最多顺延 25 个端口） |
 
@@ -254,8 +255,11 @@ node scripts/hook.mjs stop                                  # 优雅关闭宿主
 
 ---
 
-## 🙏 致谢与许可
+## 🙏 致谢、素材来源与许可
 
-- 本项目采用 **[MIT License](LICENSE)** 开源。
-- 桌宠核心运行时、动画素材与 `assets/logo.png` 均来自上游开源项目 **[PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)**（MIT License）。
-- 本项目与 Google Antigravity 及 DeepSeek 官方无隶属关系。
+- **适配层代码（MIT License）**：根目录 [`LICENSE`](LICENSE)（MIT）适用于本仓库的 Antigravity 插件适配脚本、配置清单与文档，**不包含**源自上游的视觉与动画素材。
+- **上游桌宠引擎与蓝毛小女仆素材来源**：
+  - 全部底层运行时、动画素材、表情包以及本仓库中的 `assets/logo.png`、`docs/images/` 展示图均源自开源项目 **[`PC2005-cloud/dsh-pet`](https://github.com/PC2005-cloud/dsh-pet)**（`Copyright (c) 2026 PC2005-cloud`）。
+  - 遵循上游 [`PC2005-cloud/dsh-pet`](https://github.com/PC2005-cloud/dsh-pet) 许可约定：**代码采用 MIT License；动画、图像、表情包、提示词与衍生视觉素材允许开源使用，严禁商用**。
+- **生态致谢**：原始插件宿主生态源自 **[`deepseek-ai/DeepSeek-Harness`](https://github.com/deepseek-ai/deepseek-harness)**。
+- **免责声明**：本项目为社区非官方非商业移植插件，与 Google Antigravity 及 DeepSeek 官方无隶属或赞助关系。如权利方认为存在不当之处，请提 Issue 联系处理。
